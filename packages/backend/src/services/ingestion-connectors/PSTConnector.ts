@@ -5,23 +5,16 @@ import type {
 	SyncState,
 	MailboxUser,
 } from '@open-archiver/types';
-import type { IEmailConnector } from '../EmailProviderFactory';
+import type { IEmailConnector, ConnectorOptions } from '../EmailProviderFactory';
 import { PSTFile, PSTFolder, PSTMessage } from 'pst-extractor';
 import { simpleParser, ParsedMail, Attachment, AddressObject } from 'mailparser';
 import { logger } from '../../config/logger';
 import { getThreadId } from './helpers/utils';
+import { writeEmailToTempFile } from './helpers/tempFile';
 import { StorageService } from '../StorageService';
-import { Readable } from 'stream';
 import { createHash } from 'crypto';
-
-const streamToBuffer = (stream: Readable): Promise<Buffer> => {
-	return new Promise((resolve, reject) => {
-		const chunks: Buffer[] = [];
-		stream.on('data', (chunk) => chunks.push(chunk));
-		stream.on('error', reject);
-		stream.on('end', () => resolve(Buffer.concat(chunks)));
-	});
-};
+import { join } from 'path';
+import { createWriteStream, createReadStream, promises as fs } from 'fs';
 
 // We have to hardcode names for deleted and trash folders here as current lib doesn't support looking into PST properties.
 const DELETED_FOLDERS = new Set([
@@ -113,35 +106,74 @@ const JUNK_FOLDERS = new Set([
 
 export class PSTConnector implements IEmailConnector {
 	private storage: StorageService;
-	private pstFile: PSTFile | null = null;
+	private options: ConnectorOptions;
 
-	constructor(private credentials: PSTImportCredentials) {
+	constructor(
+		private credentials: PSTImportCredentials,
+		options?: ConnectorOptions
+	) {
+		this.options = options ?? { preserveOriginalFile: false };
 		this.storage = new StorageService();
 	}
 
-	private async loadPstFile(): Promise<PSTFile> {
-		if (this.pstFile) {
-			return this.pstFile;
+	private getFilePath(): string {
+		return this.credentials.localFilePath || this.credentials.uploadedFilePath || '';
+	}
+
+	private async getFileStream(): Promise<NodeJS.ReadableStream> {
+		if (this.credentials.localFilePath) {
+			return createReadStream(this.credentials.localFilePath);
 		}
-		const fileStream = await this.storage.get(this.credentials.uploadedFilePath);
-		const buffer = await streamToBuffer(fileStream as Readable);
-		this.pstFile = new PSTFile(buffer);
-		return this.pstFile;
+		return this.storage.getStream(this.getFilePath());
+	}
+
+	private async loadPstFile(): Promise<{ pstFile: PSTFile; tempDir: string }> {
+		const fileStream = await this.getFileStream();
+		const tempDir = await fs.mkdtemp(join('/tmp', `pst-import-${new Date().getTime()}`));
+		const tempFilePath = join(tempDir, 'temp.pst');
+
+		await new Promise<void>((resolve, reject) => {
+			const dest = createWriteStream(tempFilePath);
+			fileStream.pipe(dest);
+			dest.on('finish', resolve);
+			dest.on('error', reject);
+		});
+
+		const pstFile = new PSTFile(tempFilePath);
+		return { pstFile, tempDir };
 	}
 
 	public async testConnection(): Promise<boolean> {
 		try {
-			if (!this.credentials.uploadedFilePath) {
+			const filePath = this.getFilePath();
+			if (!filePath) {
 				throw Error('PST file path not provided.');
 			}
-			if (!this.credentials.uploadedFilePath.includes('.pst')) {
+			if (!filePath.includes('.pst')) {
 				throw Error('Provided file is not in the PST format.');
 			}
-			const fileExist = await this.storage.exists(this.credentials.uploadedFilePath);
-			if (!fileExist) {
-				throw Error('PST file upload not finished yet, please wait.');
+
+			let fileExist = false;
+			if (this.credentials.localFilePath) {
+				try {
+					await fs.access(this.credentials.localFilePath);
+					fileExist = true;
+				} catch {
+					fileExist = false;
+				}
+			} else {
+				fileExist = await this.storage.exists(filePath);
 			}
 
+			if (!fileExist) {
+				if (this.credentials.localFilePath) {
+					throw Error(`PST file not found at path: ${this.credentials.localFilePath}`);
+				} else {
+					throw Error(
+						'Uploaded PST file not found. The upload may not have finished yet, or it failed.'
+					);
+				}
+			}
 			return true;
 		} catch (error) {
 			logger.error({ error, credentials: this.credentials }, 'PST file validation failed.');
@@ -156,8 +188,11 @@ export class PSTConnector implements IEmailConnector {
 	 */
 	public async *listAllUsers(): AsyncGenerator<MailboxUser> {
 		let pstFile: PSTFile | null = null;
+		let tempDir: string | null = null;
 		try {
-			pstFile = await this.loadPstFile();
+			const loadResult = await this.loadPstFile();
+			pstFile = loadResult.pstFile;
+			tempDir = loadResult.tempDir;
 			const root = pstFile.getRootFolder();
 			const displayName: string =
 				root.displayName || pstFile.pstFilename || String(new Date().getTime());
@@ -171,10 +206,12 @@ export class PSTConnector implements IEmailConnector {
 			};
 		} catch (error) {
 			logger.error({ error }, 'Failed to list users from PST file.');
-			pstFile?.close();
 			throw error;
 		} finally {
 			pstFile?.close();
+			if (tempDir) {
+				await fs.rm(tempDir, { recursive: true, force: true });
+			}
 		}
 	}
 
@@ -183,23 +220,30 @@ export class PSTConnector implements IEmailConnector {
 		syncState?: SyncState | null
 	): AsyncGenerator<EmailObject | null> {
 		let pstFile: PSTFile | null = null;
+		let tempDir: string | null = null;
 		try {
-			pstFile = await this.loadPstFile();
+			const loadResult = await this.loadPstFile();
+			pstFile = loadResult.pstFile;
+			tempDir = loadResult.tempDir;
 			const root = pstFile.getRootFolder();
 			yield* this.processFolder(root, '', userEmail);
 		} catch (error) {
 			logger.error({ error }, 'Failed to fetch email.');
-			pstFile?.close();
 			throw error;
 		} finally {
 			pstFile?.close();
-			try {
-				await this.storage.delete(this.credentials.uploadedFilePath);
-			} catch (error) {
-				logger.error(
-					{ error, file: this.credentials.uploadedFilePath },
-					'Failed to delete PST file after processing.'
-				);
+			if (tempDir) {
+				await fs.rm(tempDir, { recursive: true, force: true });
+			}
+			if (this.credentials.uploadedFilePath && !this.credentials.localFilePath) {
+				try {
+					await this.storage.delete(this.credentials.uploadedFilePath);
+				} catch (error) {
+					logger.error(
+						{ error, file: this.credentials.uploadedFilePath },
+						'Failed to delete PST file after processing.'
+					);
+				}
 			}
 		}
 	}
@@ -224,7 +268,10 @@ export class PSTConnector implements IEmailConnector {
 				try {
 					email = folder.getNextChild();
 				} catch (error) {
-					console.warn("Folder doesn't have child");
+					logger.warn(
+						{ folder: folder.displayName, error },
+						"Folder doesn't have child or failed to read next child."
+					);
 					email = null;
 				}
 			}
@@ -244,13 +291,18 @@ export class PSTConnector implements IEmailConnector {
 	): Promise<EmailObject> {
 		const emlContent = await this.constructEml(msg);
 		const emlBuffer = Buffer.from(emlContent, 'utf-8');
+		const tempFilePath = await writeEmailToTempFile(emlBuffer);
 		const parsedEmail: ParsedMail = await simpleParser(emlBuffer);
 
+		// In preserve-original mode, skip extracting full attachment binary content
+		// to avoid unnecessary memory allocation — the raw EML on disk is the source of truth.
 		const attachments = parsedEmail.attachments.map((attachment: Attachment) => ({
 			filename: attachment.filename || 'untitled',
 			contentType: attachment.contentType,
 			size: attachment.size,
-			content: attachment.content as Buffer,
+			content: this.options.preserveOriginalFile
+				? Buffer.alloc(0)
+				: (attachment.content as Buffer),
 		}));
 
 		const mapAddresses = (
@@ -281,8 +333,8 @@ export class PSTConnector implements IEmailConnector {
 					emlBuffer ?? Buffer.from(parsedEmail.text || parsedEmail.html || '', 'utf-8')
 				)
 				.digest('hex')}-${createHash('sha256')
-					.update(emlBuffer ?? Buffer.from(msg.subject || '', 'utf-8'))
-					.digest('hex')}-${msg.clientSubmitTime?.getTime()}`;
+				.update(emlBuffer ?? Buffer.from(msg.subject || '', 'utf-8'))
+				.digest('hex')}-${msg.clientSubmitTime?.getTime()}`;
 		}
 		return {
 			id: messageId,
@@ -297,7 +349,7 @@ export class PSTConnector implements IEmailConnector {
 			headers: parsedEmail.headers,
 			attachments,
 			receivedAt: parsedEmail.date || new Date(),
-			eml: emlBuffer,
+			tempFilePath,
 			path,
 		};
 	}

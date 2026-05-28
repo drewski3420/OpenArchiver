@@ -14,7 +14,8 @@
 		"demoMode": "This operation is not allowed in demo mode.",
 		"unauthorized": "Unauthorized",
 		"unknown": "An unknown error occurred",
-		"noPermissionToAction": "You don't have the permission to perform the current action."
+		"noPermissionToAction": "You don't have the permission to perform the current action.",
+		"deletion_disabled": "Deletion is disabled for this instance."
 	},
 	"user": {
 		"notFound": "User not found",
@@ -45,7 +46,8 @@
 		"failedToCreate": "Failed to create ingestion source due to a connection error.",
 		"notFound": "Ingestion source not found",
 		"initialImportTriggered": "Initial import triggered successfully.",
-		"forceSyncTriggered": "Force sync triggered successfully."
+		"forceSyncTriggered": "Force sync triggered successfully.",
+		"journalingSourceManagedByJournaling": "SMTP journaling sources are managed through the Journaling page and cannot be modified via the ingestion source API."
 	},
 	"archivedEmail": {
 		"notFound": "Archived email not found"
@@ -65,5 +67,12 @@
 	},
 	"api": {
 		"requestBodyInvalid": "Invalid request body."
+	},
+	"upload": {
+		"invalid_request": "The upload request is invalid or malformed.",
+		"stream_error": "An error occurred while receiving the file. Please try again.",
+		"parse_error": "Failed to parse the uploaded file data.",
+		"storage_error": "Failed to save the uploaded file to storage. Please try again.",
+		"connection_error": "The connection was lost during the upload."
 	}
 }

@@ -1,6 +1,7 @@
 import { Worker } from 'bullmq';
 import { connection } from '../config/redis';
 import indexEmailBatchProcessor from '../jobs/processors/index-email-batch.processor';
+import { logger } from '../config/logger';
 
 const processor = async (job: any) => {
 	switch (job.name) {
@@ -13,16 +14,15 @@ const processor = async (job: any) => {
 
 const worker = new Worker('indexing', processor, {
 	connection,
-	concurrency: 5,
 	removeOnComplete: {
-		count: 1000, // keep last 1000 jobs
+		count: 100, // keep last 100 jobs
 	},
 	removeOnFail: {
-		count: 5000, // keep last 5000 failed jobs
+		count: 500, // keep last 500 failed jobs
 	},
 });
 
-console.log('Indexing worker started');
+logger.info('Indexing worker started');
 
 process.on('SIGINT', () => worker.close());
 process.on('SIGTERM', () => worker.close());

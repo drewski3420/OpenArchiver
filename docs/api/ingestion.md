@@ -1,162 +1,43 @@
-# Ingestion Service API
+---
+aside: false
+---
 
-The Ingestion Service manages ingestion sources, which are configurations for connecting to email providers and importing emails.
+# Ingestion API
 
-## Endpoints
+Manage ingestion sources — the configured connections to email providers (Google Workspace, Microsoft 365, IMAP, and file imports). Credentials are never returned in responses.
 
-All endpoints in this service require authentication.
+## Create an Ingestion Source
 
-### POST /api/v1/ingestion-sources
+<OAOperation operationId="createIngestionSource" />
 
-Creates a new ingestion source.
+## List Ingestion Sources
 
-**Access:** Authenticated
+<OAOperation operationId="listIngestionSources" />
 
-#### Request Body
+## Get an Ingestion Source
 
-The request body should be a `CreateIngestionSourceDto` object.
+<OAOperation operationId="getIngestionSourceById" />
 
-```typescript
-interface CreateIngestionSourceDto {
-	name: string;
-	provider: 'google' | 'microsoft' | 'generic_imap';
-	providerConfig: IngestionCredentials;
-}
-```
+## Update an Ingestion Source
 
-#### Responses
+<OAOperation operationId="updateIngestionSource" />
 
-- **201 Created:** The newly created ingestion source.
-- **500 Internal Server Error:** An unexpected error occurred.
+## Delete an Ingestion Source
 
-### GET /api/v1/ingestion-sources
+<OAOperation operationId="deleteIngestionSource" />
 
-Retrieves all ingestion sources.
+## Trigger Initial Import
 
-**Access:** Authenticated
+<OAOperation operationId="triggerInitialImport" />
 
-#### Responses
+## Pause an Ingestion Source
 
-- **200 OK:** An array of ingestion source objects.
-- **500 Internal Server Error:** An unexpected error occurred.
+<OAOperation operationId="pauseIngestionSource" />
 
-### GET /api/v1/ingestion-sources/:id
+## Force Sync
 
-Retrieves a single ingestion source by its ID.
+<OAOperation operationId="triggerForceSync" />
 
-**Access:** Authenticated
+## Unmerge an Ingestion Source
 
-#### URL Parameters
-
-| Parameter | Type   | Description                     |
-| :-------- | :----- | :------------------------------ |
-| `id`      | string | The ID of the ingestion source. |
-
-#### Responses
-
-- **200 OK:** The ingestion source object.
-- **404 Not Found:** Ingestion source not found.
-- **500 Internal Server Error:** An unexpected error occurred.
-
-### PUT /api/v1/ingestion-sources/:id
-
-Updates an existing ingestion source.
-
-**Access:** Authenticated
-
-#### URL Parameters
-
-| Parameter | Type   | Description                     |
-| :-------- | :----- | :------------------------------ |
-| `id`      | string | The ID of the ingestion source. |
-
-#### Request Body
-
-The request body should be an `UpdateIngestionSourceDto` object.
-
-```typescript
-interface UpdateIngestionSourceDto {
-	name?: string;
-	provider?: 'google' | 'microsoft' | 'generic_imap';
-	providerConfig?: IngestionCredentials;
-	status?: 'pending_auth' | 'auth_success' | 'importing' | 'active' | 'paused' | 'error';
-}
-```
-
-#### Responses
-
-- **200 OK:** The updated ingestion source object.
-- **404 Not Found:** Ingestion source not found.
-- **500 Internal Server Error:** An unexpected error occurred.
-
-### DELETE /api/v1/ingestion-sources/:id
-
-Deletes an ingestion source and all associated data.
-
-**Access:** Authenticated
-
-#### URL Parameters
-
-| Parameter | Type   | Description                     |
-| :-------- | :----- | :------------------------------ |
-| `id`      | string | The ID of the ingestion source. |
-
-#### Responses
-
-- **204 No Content:** The ingestion source was deleted successfully.
-- **404 Not Found:** Ingestion source not found.
-- **500 Internal Server Error:** An unexpected error occurred.
-
-### POST /api/v1/ingestion-sources/:id/import
-
-Triggers the initial import process for an ingestion source.
-
-**Access:** Authenticated
-
-#### URL Parameters
-
-| Parameter | Type   | Description                     |
-| :-------- | :----- | :------------------------------ |
-| `id`      | string | The ID of the ingestion source. |
-
-#### Responses
-
-- **202 Accepted:** The initial import was triggered successfully.
-- **404 Not Found:** Ingestion source not found.
-- **500 Internal Server Error:** An unexpected error occurred.
-
-### POST /api/v1/ingestion-sources/:id/pause
-
-Pauses an active ingestion source.
-
-**Access:** Authenticated
-
-#### URL Parameters
-
-| Parameter | Type   | Description                     |
-| :-------- | :----- | :------------------------------ |
-| `id`      | string | The ID of the ingestion source. |
-
-#### Responses
-
-- **200 OK:** The updated ingestion source object with a `paused` status.
-- **404 Not Found:** Ingestion source not found.
-- **500 Internal Server Error:** An unexpected error occurred.
-
-### POST /api/v1/ingestion-sources/:id/sync
-
-Triggers a forced synchronization for an ingestion source.
-
-**Access:** Authenticated
-
-#### URL Parameters
-
-| Parameter | Type   | Description                     |
-| :-------- | :----- | :------------------------------ |
-| `id`      | string | The ID of the ingestion source. |
-
-#### Responses
-
-- **202 Accepted:** The force sync was triggered successfully.
-- **404 Not Found:** Ingestion source not found.
-- **500 Internal Server Error:** An unexpected error occurred.
+<OAOperation operationId="unmergeIngestionSource" />

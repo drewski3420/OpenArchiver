@@ -45,8 +45,10 @@ export interface EmailObject {
 	attachments: EmailAttachment[];
 	/** The date and time when the email was received. */
 	receivedAt: Date;
-	/** An optional buffer containing the full raw EML content of the email, which is useful for archival and compliance purposes. */
-	eml?: Buffer;
+	/** Path to a temporary file on disk containing the raw EML bytes.
+	 * Connectors write the raw email to tmpdir() and pass only the path,
+	 * keeping large buffers off the JS heap between yield and processEmail(). */
+	tempFilePath: string;
 	/** The email address of the user whose mailbox this email belongs to. */
 	userEmail?: string;
 	/** The folder path of the email in the source mailbox. */
@@ -57,12 +59,14 @@ export interface EmailObject {
 
 /**
  * Represents an email that has been processed and is ready for indexing.
+ * Represents an email that has been processed and is ready for indexing.
  * This interface defines the shape of the data that is passed to the batch indexing function.
  */
 export interface PendingEmail {
-	email: EmailObject;
-	sourceId: string;
-	archivedId: string;
+	/** The unique identifier of the archived email record in the database.
+	 * This ID is used to retrieve the full email data from the database and storage for indexing.
+	 */
+	archivedEmailId: string;
 }
 
 // Define the structure of the document to be indexed in Meilisearch

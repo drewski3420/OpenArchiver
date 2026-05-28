@@ -1,16 +1,26 @@
 import { Index, MeiliSearch, SearchParams } from 'meilisearch';
 import { config } from '../config';
-import type { SearchQuery, SearchResult, EmailDocument, TopSender } from '@open-archiver/types';
+import type {
+	SearchQuery,
+	SearchResult,
+	EmailDocument,
+	TopSender,
+	User,
+} from '@open-archiver/types';
 import { FilterBuilder } from './FilterBuilder';
+import { AuditService } from './AuditService';
+import { IngestionService } from './IngestionService';
 
 export class SearchService {
 	private client: MeiliSearch;
+	private auditService: AuditService;
 
 	constructor() {
 		this.client = new MeiliSearch({
 			host: config.search.host,
 			apiKey: config.search.apiKey,
 		});
+		this.auditService = new AuditService();
 	}
 
 	public async getIndex<T extends Record<string, any>>(name: string): Promise<Index<T>> {
@@ -48,7 +58,11 @@ export class SearchService {
 		return index.deleteDocuments({ filter });
 	}
 
-	public async searchEmails(dto: SearchQuery, userId: string): Promise<SearchResult> {
+	public async searchEmails(
+		dto: SearchQuery,
+		userId: string,
+		actorIp: string
+	): Promise<SearchResult> {
 		const { query, filters, page = 1, limit = 10, matchingStrategy = 'last' } = dto;
 		const index = await this.getIndex<EmailDocument>('emails');
 
@@ -62,13 +76,24 @@ export class SearchService {
 		};
 
 		if (filters) {
-			const filterStrings = Object.entries(filters).map(([key, value]) => {
-				if (typeof value === 'string') {
-					return `${key} = '${value}'`;
+			const filterParts: string[] = [];
+			for (const [key, value] of Object.entries(filters)) {
+				// Expand ingestionSourceId to the full merge group
+				if (key === 'ingestionSourceId' && typeof value === 'string') {
+					const groupIds = await IngestionService.findGroupSourceIds(value);
+					if (groupIds.length === 1) {
+						filterParts.push(`ingestionSourceId = '${groupIds[0]}'`);
+					} else {
+						const inList = groupIds.map((id) => `'${id}'`).join(', ');
+						filterParts.push(`ingestionSourceId IN [${inList}]`);
+					}
+				} else if (typeof value === 'string') {
+					filterParts.push(`${key} = '${value}'`);
+				} else {
+					filterParts.push(`${key} = ${value}`);
 				}
-				return `${key} = ${value}`;
-			});
-			searchParams.filter = filterStrings.join(' AND ');
+			}
+			searchParams.filter = filterParts.join(' AND ');
 		}
 
 		// Create a filter based on the user's permissions.
@@ -84,8 +109,23 @@ export class SearchService {
 				searchParams.filter = searchFilter;
 			}
 		}
-		console.log('searchParams', searchParams);
+		// console.log('searchParams', searchParams);
 		const searchResults = await index.search(query, searchParams);
+
+		await this.auditService.createAuditLog({
+			actorIdentifier: userId,
+			actionType: 'SEARCH',
+			targetType: 'ArchivedEmail',
+			targetId: '',
+			actorIp,
+			details: {
+				query,
+				filters,
+				page,
+				limit,
+				matchingStrategy,
+			},
+		});
 
 		return {
 			hits: searchResults.hits,
